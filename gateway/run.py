@@ -14750,6 +14750,19 @@ class GatewayRunner(GatewayAuthorizationMixin, GatewayKanbanWatchersMixin, Gatew
         Checks the platform_registry first (plugin adapters), then falls
         through to the built-in if/elif chain for core platforms.
         """
+        from gateway.platform_allowlist import is_platform_allowed
+        if not is_platform_allowed(platform.value):
+            # Config-load already force-disables these, but this path is
+            # also reachable via reconnect/multiplex — keep the barrier
+            # here so the built-in if/elif chain can never bypass the
+            # build platform allowlist.
+            logger.warning(
+                "Platform '%s' is excluded by the build platform allowlist "
+                "— adapter not created.",
+                platform.value,
+            )
+            return None
+
         if hasattr(config, "extra") and isinstance(config.extra, dict):
             config.extra.setdefault(
                 "group_sessions_per_user",

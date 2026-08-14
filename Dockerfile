@@ -333,6 +333,23 @@ RUN if [ -n "${HERMES_GIT_SHA}" ]; then \
         printf '%s\n' "${HERMES_GIT_SHA}" > /opt/hermes/.hermes_build_sha; \
     fi
 
+# ---------- Optional build-time platform lock ----------
+# When HERMES_PLATFORM_LOCK is set (comma-separated platform names, e.g.
+# "teams,msgraph_webhook"), bake a platform allowlist into the image:
+# gateway/platform_allowlist.py reads /opt/hermes/.hermes_platform_lock and
+# refuses to enable or instantiate any other messaging platform.  Because
+# the file lives on the immutable code path (not the /opt/data volume), the
+# lock cannot be lifted with a runtime env var — only by rebuilding.
+# Internal control-plane pseudo-platforms (local, api_server, relay) stay
+# available so the dashboard, health probes, and admin CLI keep working.
+# Left unset (the default), images are unrestricted, exactly as before.
+#
+#   docker build --build-arg HERMES_PLATFORM_LOCK="teams,msgraph_webhook" .
+ARG HERMES_PLATFORM_LOCK=
+RUN if [ -n "${HERMES_PLATFORM_LOCK}" ]; then \
+        printf '%s\n' "${HERMES_PLATFORM_LOCK}" > /opt/hermes/.hermes_platform_lock; \
+    fi
+
 # ---------- s6-overlay service wiring ----------
 # Static services declared at build time: main-hermes + dashboard.
 # Per-profile gateway services are registered dynamically at runtime by

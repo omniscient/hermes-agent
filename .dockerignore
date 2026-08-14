@@ -103,3 +103,6 @@ plans/
 .gitattributes
 .hadolint.yaml
 .mailmap
+
+# Local build-time platform lock — must never leak into an image via COPY;
+.hermes_platform_lock
