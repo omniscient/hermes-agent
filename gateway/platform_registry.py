@@ -34,6 +34,7 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Optional
 
+from gateway.platform_allowlist import is_platform_allowed
 from hermes_constants import hermes_home_key
 
 logger = logging.getLogger(__name__)
@@ -494,11 +495,15 @@ class PlatformRegistry:
                 elif inflight_scope is None:
                     global_names.add(name)
         # Load outside the registry lock; each name has an in-flight event so
-        # concurrent readers wait for the same materialization.
+        # concurrent readers wait for the same materialization.  Platforms
+        # excluded by the build allowlist stay deferred: their loaders never
+        # run, so their SDKs never import.
         for name in sorted(scoped_names):
-            self._resolve(name, active_scope)
+            if is_platform_allowed(name):
+                self._resolve(name, active_scope)
         for name in sorted(global_names):
-            self._resolve(name, active_scope)
+            if is_platform_allowed(name):
+                self._resolve(name, active_scope)
 
     def register(
         self,
@@ -551,7 +556,16 @@ class PlatformRegistry:
             return self._entries.pop(name, None) is not None
 
     def get(self, name: str) -> Optional[PlatformEntry]:
-        """Look up a platform entry by name."""
+        """Look up a platform entry by name.
+
+        Platforms excluded by the build platform allowlist resolve to None
+        without running their deferred loader — a locked build never even
+        imports the blocked adapters' SDKs.  Registration/teardown
+        bookkeeping (register/unregister/snapshot/restore) is intentionally
+        NOT filtered so the plugin ledger stays consistent.
+        """
+        if not is_platform_allowed(name):
+            return None
         scope = self.current_scope_key()
         with self._lock:
             entries, deferred = self._scope_maps(scope)
@@ -568,12 +582,19 @@ class PlatformRegistry:
             return entries.get(name) or self._entries.get(name)
 
     def all_entries(self) -> list[PlatformEntry]:
-        """Return all registered platform entries."""
+        """Return all registered platform entries.
+
+        Entries excluded by the build platform allowlist are omitted, so
+        setup UIs / status displays in a locked build don't offer platforms
+        that can never start.
+        """
         self._resolve_all()
         with self._lock:
             entries = dict(self._entries)
             entries.update(self._scoped_entries.get(self.current_scope_key(), {}))
-            return list(entries.values())
+            return [
+                e for e in entries.values() if is_platform_allowed(e.name)
+            ]
 
     def plugin_entries(self) -> list[PlatformEntry]:
         """Return only plugin-registered platform entries."""
@@ -603,6 +624,8 @@ class PlatformRegistry:
         # the loader will materialize it on first real use.  This keeps cheap
         # membership checks (toolset resolution, webhook deliver-target checks)
         # from triggering a heavy import.
+        if not is_platform_allowed(name):
+            return False
         with self._lock:
             scope = self.current_scope_key()
             entries, deferred = self._scope_maps(scope)

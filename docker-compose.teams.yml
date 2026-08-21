@@ -1,0 +1,75 @@
+#
+# docker-compose.teams.yml — Microsoft-Teams-only build of Hermes Agent
+#
+# Builds an image with a baked-in platform lock: only the Teams chat
+# adapter and the Microsoft Graph webhook (needed by the Teams meeting
+# pipeline) can ever be enabled. Telegram, Discord, Slack, Signal, and
+# every other messaging platform are hard-disabled at the build level —
+# config.yaml entries and env vars for them are ignored, and their
+# adapters/SDKs are never even imported. The lock lives on the immutable
+# code path inside the image (/opt/hermes/.hermes_platform_lock), so it
+# cannot be lifted at runtime; only rebuilding without the build arg
+# removes it.
+#
+# The admin CLI (`hermes ...` via `docker exec`), dashboard, and health
+# probes keep working — the lock only restricts messaging platforms.
+#
+# Usage:
+#   export TEAMS_CLIENT_ID=... TEAMS_CLIENT_SECRET=... TEAMS_TENANT_ID=...
+#   HERMES_UID=$(id -u) HERMES_GID=$(id -g) \
+#     docker compose -f docker-compose.teams.yml up -d --build
+#
+# See docker-compose.yml for the security notes on the dashboard and the
+# API server; they apply unchanged here.
+#
+services:
+  gateway:
+    build:
+      context: .
+      args:
+        # The platform lock. msgraph_webhook is included so the Teams
+        # meeting pipeline (plugins/teams_pipeline) can receive Microsoft
+        # Graph change notifications; drop it if you only want chat.
+        HERMES_PLATFORM_LOCK: "teams,msgraph_webhook"
+    image: hermes-agent-teams
+    container_name: hermes-teams
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ~/.hermes:/opt/data
+    environment:
+      - HERMES_UID=${HERMES_UID:-10000}
+      - HERMES_GID=${HERMES_GID:-10000}
+      # Microsoft Teams (Bot Framework) credentials — required.
+      # Register your bot at https://dev.botframework.com/ to get these.
+      - TEAMS_CLIENT_ID=${TEAMS_CLIENT_ID}
+      - TEAMS_CLIENT_SECRET=${TEAMS_CLIENT_SECRET}
+      - TEAMS_TENANT_ID=${TEAMS_TENANT_ID}
+      # Comma-separated Teams user IDs / UPNs allowed to talk to the bot.
+      - TEAMS_ALLOWED_USERS=${TEAMS_ALLOWED_USERS:-}
+      # Bot Framework webhook port (must be reachable by Azure, typically
+      # behind a public HTTPS reverse proxy / tunnel).
+      - TEAMS_PORT=${TEAMS_PORT:-3978}
+      # Teams meeting pipeline (optional) — uncomment to enable Graph
+      # change notifications. See
+      # website/docs/guides/operate-teams-meeting-pipeline.md
+      # - MSGRAPH_WEBHOOK_ENABLED=true
+      # - MSGRAPH_TENANT_ID=${MSGRAPH_TENANT_ID}
+      # - MSGRAPH_CLIENT_ID=${MSGRAPH_CLIENT_ID}
+      # - MSGRAPH_CLIENT_SECRET=${MSGRAPH_CLIENT_SECRET}
+    command: ["gateway", "run"]
+
+  dashboard:
+    image: hermes-agent-teams
+    container_name: hermes-teams-dashboard
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - gateway
+    volumes:
+      - ~/.hermes:/opt/data
+    environment:
+      - HERMES_UID=${HERMES_UID:-10000}
+      - HERMES_GID=${HERMES_GID:-10000}
+    # Localhost-only. For remote access, tunnel via `ssh -L 9119:localhost:9119`.
+    command: ["dashboard", "--host", "127.0.0.1", "--no-open"]

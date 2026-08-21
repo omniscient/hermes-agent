@@ -282,6 +282,30 @@ Treat `TEAMS_CLIENT_SECRET` like a password — rotate it periodically via the A
 - The bot only accepts messages from users in `TEAMS_ALLOWED_USERS`; unauthorized messages are silently dropped
 - Your public endpoint (`/api/messages`) is authenticated by the Teams Bot Framework — requests without valid JWTs are rejected
 
+## Teams-Only Builds (Platform Lock)
+
+For corporate deployments that must expose **no messaging surface other than Teams**, Hermes supports a build-level platform allowlist. When active, every other messaging platform (Telegram, Discord, Slack, Signal, the generic webhook ingress, …) is hard-disabled: `config.yaml` entries and env vars for them are ignored, their adapters are never instantiated, and their SDKs are never imported. Internal control-plane pseudo-platforms (`local`, `api_server`, `relay`) stay available so the dashboard, health probes, and admin CLI keep working.
+
+Two ways to activate it:
+
+**Docker image with a baked-in lock** (cannot be lifted at runtime — only by rebuilding):
+
+```bash
+docker compose -f docker-compose.teams.yml up -d --build
+# or directly:
+docker build --build-arg HERMES_PLATFORM_LOCK="teams,msgraph_webhook" -t hermes-agent-teams .
+```
+
+The lock is written to `/opt/hermes/.hermes_platform_lock` on the image's immutable code path; runtime env vars cannot widen it.
+
+**Env var** (for bare-metal/VPS installs, overridable by whoever controls the environment):
+
+```bash
+HERMES_PLATFORM_ALLOWLIST="teams,msgraph_webhook"
+```
+
+Include `msgraph_webhook` if you use the [Teams meeting pipeline](/guides/operate-teams-meeting-pipeline); omit it for chat only. `hermes chat` in the terminal is unaffected — the lock governs gateway messaging platforms, not local CLI use.
+
 ## Related Docs
 
 - [Teams Meetings](/user-guide/messaging/teams-meetings)

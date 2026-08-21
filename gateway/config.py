@@ -1815,11 +1815,41 @@ def load_gateway_config() -> GatewayConfig:
 
     # Override with environment variables
     _apply_env_overrides(config)
-    
+
+    # Build-level platform allowlist (Teams-only builds etc.) — applied
+    # after every enablement source so nothing can re-enable a blocked
+    # platform.
+    _apply_platform_allowlist(config)
+
     # --- Validate loaded values ---
     _validate_gateway_config(config)
 
     return config
+
+
+def _apply_platform_allowlist(config: "GatewayConfig") -> None:
+    """Force-disable platforms excluded by the build platform allowlist.
+
+    Runs after ``_apply_env_overrides`` so env-driven auto-enablement is
+    covered too.  ``gateway/platform_allowlist.py`` documents the sources
+    (build lock file, ``HERMES_PLATFORM_ALLOWLIST``).  Adapter creation is
+    guarded independently in ``GatewayRunner._create_adapter`` and the
+    platform registry, so this pass is about config visibility
+    (``get_connected_platforms``, status displays), not the only barrier.
+    """
+    from gateway.platform_allowlist import get_platform_allowlist
+
+    allowlist = get_platform_allowlist()
+    if allowlist is None:
+        return
+    for platform, pconfig in config.platforms.items():
+        if pconfig.enabled and platform.value not in allowlist:
+            pconfig.enabled = False
+            logger.warning(
+                "Platform '%s' is enabled in config/env but excluded by the "
+                "build platform allowlist — it will NOT be started.",
+                platform.value,
+            )
 
 
 def _validate_gateway_config(config: "GatewayConfig") -> None:
